@@ -45,6 +45,22 @@
   <div id="status" class="muted"></div>
 </section>
 
+<section id="cropSection" hidden>
+  <h2>読み取る範囲を指定</h2>
+  <p class="muted">青い枠の内側だけを読み取ります。スライダーで調整してください。</p>
+  <div style="position:relative; margin-bottom:10px;">
+    <img id="cropImg" style="width:100%; display:block; border-radius:6px;">
+    <div id="cropOverlay" style="position:absolute; border:2px dashed #2563eb; background:rgba(37,99,235,.15); pointer-events:none; top:0; left:0; width:100%; height:100%;"></div>
+  </div>
+  <div class="row">
+    <label class="muted">上端 <input type="range" id="cropTop" min="0" max="100" value="0"></label>
+    <label class="muted">下端 <input type="range" id="cropBottom" min="0" max="100" value="100"></label>
+    <label class="muted">左端 <input type="range" id="cropLeft" min="0" max="100" value="0"></label>
+    <label class="muted">右端 <input type="range" id="cropRight" min="0" max="100" value="100"></label>
+  </div>
+  <button id="cropRun">この範囲で読み取る</button>
+</section>
+
 <section id="draftSection" hidden>
   <h2>2. 内容を確認して保存</h2>
   <div class="row">
@@ -96,14 +112,45 @@ function toHalfWidthDigits(s) {
 }
 
 // ---- OCR & parsing ----
-document.getElementById('photo').addEventListener('change', async e => {
+const cropTop = document.getElementById('cropTop');
+const cropBottom = document.getElementById('cropBottom');
+const cropLeft = document.getElementById('cropLeft');
+const cropRight = document.getElementById('cropRight');
+let cropFile = null;
+
+function updateCropOverlay() {
+  const t = +cropTop.value, b = +cropBottom.value, l = +cropLeft.value, r = +cropRight.value;
+  const o = document.getElementById('cropOverlay');
+  o.style.top = t + '%';
+  o.style.height = Math.max(0, b - t) + '%';
+  o.style.left = l + '%';
+  o.style.width = Math.max(0, r - l) + '%';
+}
+[cropTop, cropBottom, cropLeft, cropRight].forEach(el => el.addEventListener('input', updateCropOverlay));
+
+document.getElementById('photo').addEventListener('change', e => {
   const file = e.target.files[0];
   if (!file) return;
+  cropFile = file;
+  document.getElementById('cropImg').src = URL.createObjectURL(file);
+  document.getElementById('cropSection').hidden = false;
+  cropTop.value = 0; cropBottom.value = 100; cropLeft.value = 0; cropRight.value = 100;
+  updateCropOverlay();
+});
+
+document.getElementById('cropRun').addEventListener('click', async () => {
+  const file = cropFile;
+  if (!file) return;
+  const crop = { t: +cropTop.value, b: +cropBottom.value, l: +cropLeft.value, r: +cropRight.value };
+  if (crop.b <= crop.t || crop.r <= crop.l) {
+    alert('範囲を確認してください（上端は下端より小さく、左端は右端より小さくしてください）。');
+    return;
+  }
   const status = document.getElementById('status');
   status.textContent = '読み取り中…（0%）';
   try {
     status.textContent = '画像を補正しています…';
-    const image = await preprocessImage(file);
+    const image = await preprocessImage(file, crop);
     const worker = await Tesseract.createWorker('jpn', 1, {
       logger: m => {
         if (m.status === 'recognizing text') status.textContent = `読み取り中…（${Math.round(m.progress * 100)}%）`;
@@ -122,15 +169,19 @@ document.getElementById('photo').addEventListener('change', async e => {
 });
 
 // 写真を幅2000pxに揃え、グレースケール化して明るさを補正する
-async function preprocessImage(file) {
+async function preprocessImage(file, crop = { t: 0, b: 100, l: 0, r: 100 }) {
   const bmp = await createImageBitmap(file);
+  const sx = bmp.width * crop.l / 100;
+  const sy = bmp.height * crop.t / 100;
+  const sw = bmp.width * (crop.r - crop.l) / 100;
+  const sh = bmp.height * (crop.b - crop.t) / 100;
   const W = 2000;
-  const H = Math.round(bmp.height * W / bmp.width);
+  const H = Math.round(sh * W / sw);
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0, W, H);
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, W, H);
   bmp.close?.();
 
   const img = ctx.getImageData(0, 0, W, H);
