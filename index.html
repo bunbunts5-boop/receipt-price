@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="レシート比較">
 <meta name="theme-color" content="#2563eb">
-<title>レシート価格比較 v0.3</title>
+<title>レシート価格比較 v0.4</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f6f8; color: #1f2933; }
@@ -36,7 +36,7 @@
 </style>
 </head>
 <body>
-<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.3（2026-12-01）</span></h1>
+<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.4（2026-12-01）</span></h1>
 
 <section>
   <h2>1. レシートを読み込む</h2>
@@ -67,6 +67,10 @@
     <div><label class="muted">店舗名</label><input id="store" placeholder="例: ○○スーパー"></div>
     <div><label class="muted">日付</label><input id="date" type="date"></div>
   </div>
+  <details style="margin-bottom:10px;">
+    <summary class="muted">読み取った生の文字を見る</summary>
+    <pre id="rawText" style="white-space:pre-wrap; font-size:12px; background:#f3f4f6; padding:8px; border-radius:6px; max-height:200px; overflow:auto;"></pre>
+  </details>
   <table>
     <thead><tr><th>商品名</th><th>容量(g/ml)</th><th>価格(円)</th><th></th></tr></thead>
     <tbody id="draftBody"></tbody>
@@ -152,6 +156,7 @@ document.getElementById('cropRun').addEventListener('click', async () => {
     status.textContent = '画像を補正しています…';
     const image = await preprocessImage(file, crop);
     const worker = await Tesseract.createWorker('jpn', 1, {
+      langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int',
       logger: m => {
         if (m.status === 'recognizing text') status.textContent = `読み取り中…（${Math.round(m.progress * 100)}%）`;
       }
@@ -160,6 +165,7 @@ document.getElementById('cropRun').addEventListener('click', async () => {
     await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
     const { data } = await worker.recognize(image);
     await worker.terminate();
+    document.getElementById('rawText').textContent = data.text;
     const items = parseReceiptText(data.text);
     status.textContent = items.length ? `${items.length}件を読み取りました。内容を確認してください。` : '商品を読み取れませんでした。手入力で追加してください。';
     startDraft(items);
