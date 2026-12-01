@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="レシート比較">
 <meta name="theme-color" content="#2563eb">
-<title>レシート価格比較 v0.5</title>
+<title>レシート価格比較 v0.5.1</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f6f8; color: #1f2933; }
@@ -28,6 +28,7 @@
   .spin { width: 18px; height: 18px; border: 3px solid #cbd5e1; border-top-color: #2563eb; border-radius: 50%; animation: spin .8s linear infinite; flex-shrink: 0; }
   @keyframes spin { to { transform: rotate(360deg); } }
   button:disabled { opacity: .5; }
+  [hidden] { display: none !important; }
   @media (prefers-color-scheme: dark) {
     body { background: #111827; color: #e5e7eb; }
     section { background: #1f2937; box-shadow: none; }
@@ -39,7 +40,7 @@
 </style>
 </head>
 <body>
-<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.5（2026-12-01）</span></h1>
+<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.5.1（2026-12-01）</span></h1>
 
 <section>
   <h2>1. レシートを読み込む</h2>
