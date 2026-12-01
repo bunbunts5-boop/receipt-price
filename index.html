@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="レシート比較">
 <meta name="theme-color" content="#2563eb">
-<title>レシート価格比較 v0.4</title>
+<title>レシート価格比較 v0.5</title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f6f8; color: #1f2933; }
@@ -25,6 +25,9 @@
   .best { color: #15803d; font-weight: bold; }
   .group { margin-bottom: 14px; }
   .group h3 { font-size: 15px; margin: 0 0 6px; }
+  .spin { width: 18px; height: 18px; border: 3px solid #cbd5e1; border-top-color: #2563eb; border-radius: 50%; animation: spin .8s linear infinite; flex-shrink: 0; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  button:disabled { opacity: .5; }
   @media (prefers-color-scheme: dark) {
     body { background: #111827; color: #e5e7eb; }
     section { background: #1f2937; box-shadow: none; }
@@ -36,12 +39,13 @@
 </style>
 </head>
 <body>
-<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.4（2026-12-01）</span></h1>
+<h1>レシート価格比較 <span class="muted" style="font-size:13px; font-weight:normal;">v0.5（2026-12-01）</span></h1>
 
 <section>
   <h2>1. レシートを読み込む</h2>
   <input type="file" id="photo" accept="image/*" capture="environment">
   <p class="muted">写真から文字を読み取ります。読み取りは端末内で行われ、外部には送信されません（初回は日本語データを読み込むため少し時間がかかります）。</p>
+  <div id="spinner" hidden style="display:flex; align-items:center; gap:8px; margin-bottom:6px;"><span class="spin"></span><span class="muted">処理中です。しばらくお待ちください</span></div>
   <div id="status" class="muted"></div>
 </section>
 
@@ -122,6 +126,12 @@ const cropLeft = document.getElementById('cropLeft');
 const cropRight = document.getElementById('cropRight');
 let cropFile = null;
 
+function setBusy(on) {
+  document.getElementById('spinner').hidden = !on;
+  document.getElementById('cropRun').disabled = on;
+  document.getElementById('photo').disabled = on;
+}
+
 function updateCropOverlay() {
   const t = +cropTop.value, b = +cropBottom.value, l = +cropLeft.value, r = +cropRight.value;
   const o = document.getElementById('cropOverlay');
@@ -151,14 +161,22 @@ document.getElementById('cropRun').addEventListener('click', async () => {
     return;
   }
   const status = document.getElementById('status');
-  status.textContent = '読み取り中…（0%）';
+  setBusy(true);
+  status.textContent = '画像を補正しています…';
   try {
-    status.textContent = '画像を補正しています…';
     const image = await preprocessImage(file, crop);
     const worker = await Tesseract.createWorker('jpn', 1, {
       langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int',
       logger: m => {
-        if (m.status === 'recognizing text') status.textContent = `読み取り中…（${Math.round(m.progress * 100)}%）`;
+        const p = Math.round((m.progress || 0) * 100);
+        const label = {
+          'loading tesseract core': '認識エンジンを読み込み中…',
+          'initializing tesseract': '認識エンジンを準備中…',
+          'loading language traineddata': `日本語データを読み込み中…（${p}%）`,
+          'initializing api': '認識の準備中…',
+          'recognizing text': `文字を読み取り中…（${p}%）`
+        }[m.status];
+        if (label) status.textContent = label;
       }
     });
     // 6 = 均一な文字のブロックとして読む（レシート向き）
@@ -171,6 +189,8 @@ document.getElementById('cropRun').addEventListener('click', async () => {
     startDraft(items);
   } catch (err) {
     status.textContent = '読み取りに失敗しました: ' + err.message;
+  } finally {
+    setBusy(false);
   }
 });
 
