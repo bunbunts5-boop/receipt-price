@@ -102,11 +102,17 @@ document.getElementById('photo').addEventListener('change', async e => {
   const status = document.getElementById('status');
   status.textContent = '読み取り中…（0%）';
   try {
-    const { data } = await Tesseract.recognize(file, 'jpn', {
+    status.textContent = '画像を補正しています…';
+    const image = await preprocessImage(file);
+    const worker = await Tesseract.createWorker('jpn', 1, {
       logger: m => {
         if (m.status === 'recognizing text') status.textContent = `読み取り中…（${Math.round(m.progress * 100)}%）`;
       }
     });
+    // 6 = 均一な文字のブロックとして読む（レシート向き）
+    await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+    const { data } = await worker.recognize(image);
+    await worker.terminate();
     const items = parseReceiptText(data.text);
     status.textContent = items.length ? `${items.length}件を読み取りました。内容を確認してください。` : '商品を読み取れませんでした。手入力で追加してください。';
     startDraft(items);
@@ -114,6 +120,43 @@ document.getElementById('photo').addEventListener('change', async e => {
     status.textContent = '読み取りに失敗しました: ' + err.message;
   }
 });
+
+// 写真を幅2000pxに揃え、グレースケール化して明るさを補正する
+async function preprocessImage(file) {
+  const bmp = await createImageBitmap(file);
+  const W = 2000;
+  const H = Math.round(bmp.height * W / bmp.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0, W, H);
+  bmp.close?.();
+
+  const img = ctx.getImageData(0, 0, W, H);
+  const px = img.data;
+  const gray = new Uint8Array(W * H);
+  const hist = new Uint32Array(256);
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const v = Math.round(0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]);
+    gray[j] = v;
+    hist[v]++;
+  }
+  // 上下1%を除いて明るさの範囲を広げる（影や薄い印字に効く）
+  const total = W * H;
+  let acc = 0, lo = 0, hi = 255;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > total * 0.01) { lo = v; break; } }
+  acc = 0;
+  for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc > total * 0.01) { hi = v; break; } }
+  const range = Math.max(1, hi - lo);
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const v = (gray[j] - lo) * 255 / range;
+    px[i] = px[i + 1] = px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
 
 function parseReceiptText(text) {
   const skip = /合計|小計|お預|預り|お釣|釣|税|対象|電話|TEL|領収|レシート|点数|ポイント|クーポン|\d{4}[\/\-年]/;
