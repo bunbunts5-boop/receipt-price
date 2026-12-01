@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="レシート比較">
+<meta name="theme-color" content="#2563eb">
+<title>レシート価格比較</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #f5f6f8; color: #1f2933; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  section { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  input, select { font-size: 16px; padding: 8px; box-sizing: border-box; width: 100%; border: 1px solid #cbd2d9; border-radius: 6px; }
+  button { font-size: 16px; padding: 10px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; margin: 4px 4px 4px 0; }
+  button.sub { background: #6b7280; }
+  button.danger { background: #dc2626; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: middle; }
+  td input { font-size: 14px; padding: 4px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  .muted { color: #6b7280; font-size: 13px; }
+  .best { color: #15803d; font-weight: bold; }
+  .group { margin-bottom: 14px; }
+  .group h3 { font-size: 15px; margin: 0 0 6px; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #111827; color: #e5e7eb; }
+    section { background: #1f2937; box-shadow: none; }
+    input, select { background: #111827; color: #e5e7eb; border-color: #374151; }
+    th, td { border-bottom-color: #374151; }
+    .muted { color: #9ca3af; }
+    .best { color: #4ade80; }
+  }
+</style>
+</head>
+<body>
+<h1>レシート価格比較</h1>
+
+<section>
+  <h2>1. レシートを読み込む</h2>
+  <input type="file" id="photo" accept="image/*" capture="environment">
+  <p class="muted">写真から文字を読み取ります。読み取りは端末内で行われ、外部には送信されません（初回は日本語データを読み込むため少し時間がかかります）。</p>
+  <div id="status" class="muted"></div>
+</section>
+
+<section id="draftSection" hidden>
+  <h2>2. 内容を確認して保存</h2>
+  <div class="row">
+    <div><label class="muted">店舗名</label><input id="store" placeholder="例: ○○スーパー"></div>
+    <div><label class="muted">日付</label><input id="date" type="date"></div>
+  </div>
+  <table>
+    <thead><tr><th>商品名</th><th>容量(g/ml)</th><th>価格(円)</th><th></th></tr></thead>
+    <tbody id="draftBody"></tbody>
+  </table>
+  <p class="muted">容量は任意です。入力すると100gまたは100mlあたりの単価で比較できます。</p>
+  <button id="addRow" class="sub">行を追加</button>
+  <button id="saveDraft">保存する</button>
+  <button id="cancelDraft" class="danger">破棄</button>
+</section>
+
+<section>
+  <h2>3. 商品ごとの比較</h2>
+  <input id="filter" placeholder="商品名で絞り込み（例: 牛乳）">
+  <div id="compare" style="margin-top:12px"></div>
+</section>
+
+<section>
+  <h2>4. バックアップ</h2>
+  <p class="muted">データは端末のブラウザに保存されます。機種変更やブラウザのデータ削除に備えて、定期的に書き出してください。</p>
+  <button id="exportBtn">書き出し（JSON）</button>
+  <input type="file" id="importFile" accept="application/json" style="margin-top:6px">
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const KEY = 'receipts-v1';
+let db = loadDb();
+let draft = null;
+
+function loadDb() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || { receipts: [] }; }
+  catch (e) { return { receipts: [] }; }
+}
+function saveDb() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  catch (e) { alert('保存に失敗しました: ' + e.message); return false; }
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+function toHalfWidthDigits(s) {
+  return s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+}
+
+// ---- OCR & parsing ----
+document.getElementById('photo').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const status = document.getElementById('status');
+  status.textContent = '読み取り中…（0%）';
+  try {
+    const { data } = await Tesseract.recognize(file, 'jpn', {
+      logger: m => {
+        if (m.status === 'recognizing text') status.textContent = `読み取り中…（${Math.round(m.progress * 100)}%）`;
+      }
+    });
+    const items = parseReceiptText(data.text);
+    status.textContent = items.length ? `${items.length}件を読み取りました。内容を確認してください。` : '商品を読み取れませんでした。手入力で追加してください。';
+    startDraft(items);
+  } catch (err) {
+    status.textContent = '読み取りに失敗しました: ' + err.message;
+  }
+});
+
+function parseReceiptText(text) {
+  const skip = /合計|小計|お預|預り|お釣|釣|税|対象|電話|TEL|領収|レシート|点数|ポイント|クーポン|\d{4}[\/\-年]/;
+  const items = [];
+  for (let line of text.split('\n')) {
+    line = toHalfWidthDigits(line.trim());
+    if (!line || skip.test(line)) continue;
+    const m = line.replace(/[¥￥,，]/g, '').match(/^(.*?)\s*(\d{2,6})\s*[円*]?\s*$/);
+    if (!m) continue;
+    const name = m[1].replace(/\s+/g, ' ').trim();
+    if (name.length < 2 || !/[^\d\s]/.test(name)) continue;
+    items.push({ name, amount: null, price: Number(m[2]) });
+  }
+  return items;
+}
+
+// ---- Draft (confirmation) ----
+function startDraft(items) {
+  draft = {
+    store: '',
+    date: new Date().toISOString().slice(0, 10),
+    items: items.length ? items : [{ name: '', amount: null, price: 0 }]
+  };
+  document.getElementById('store').value = draft.store;
+  document.getElementById('date').value = draft.date;
+  document.getElementById('draftSection').hidden = false;
+  renderDraft();
+}
+
+function renderDraft() {
+  const body = document.getElementById('draftBody');
+  body.innerHTML = draft.items.map((it, i) => `
+    <tr>
+      <td><input data-i="${i}" data-f="name" value="${esc(it.name)}"></td>
+      <td><input data-i="${i}" data-f="amount" type="number" inputmode="decimal" value="${esc(it.amount ?? '')}"></td>
+      <td><input data-i="${i}" data-f="price" type="number" inputmode="numeric" value="${esc(it.price || '')}"></td>
+      <td><button class="danger" data-del="${i}">×</button></td>
+    </tr>`).join('');
+}
+
+document.getElementById('draftBody').addEventListener('input', e => {
+  const i = Number(e.target.dataset.i), f = e.target.dataset.f;
+  if (Number.isNaN(i) || !f) return;
+  const v = e.target.value;
+  draft.items[i][f] = f === 'name' ? v : (Number(v) || null);
+  if (f === 'amount') draft.items[i].amount = Number(v) || null;
+});
+
+document.getElementById('draftBody').addEventListener('click', e => {
+  const i = e.target.dataset.del;
+  if (i === undefined) return;
+  draft.items.splice(Number(i), 1);
+  renderDraft();
+});
+
+document.getElementById('addRow').addEventListener('click', () => {
+  draft.items.push({ name: '', amount: null, price: 0 });
+  renderDraft();
+});
+
+document.getElementById('saveDraft').addEventListener('click', () => {
+  const items = draft.items
+    .map(it => ({ name: String(it.name || '').trim(), amount: Number(it.amount) || null, price: Number(it.price) || 0 }))
+    .filter(it => it.name && it.price > 0);
+  if (!items.length) { alert('保存できる商品がありません。'); return; }
+  db.receipts.push({
+    id: Date.now(),
+    store: document.getElementById('store').value.trim() || '不明',
+    date: document.getElementById('date').value || new Date().toISOString().slice(0, 10),
+    items
+  });
+  if (saveDb()) {
+    draft = null;
+    document.getElementById('draftSection').hidden = true;
+    document.getElementById('photo').value = '';
+    document.getElementById('status').textContent = '保存しました。';
+    renderCompare();
+  }
+});
+
+document.getElementById('cancelDraft').addEventListener('click', () => {
+  draft = null;
+  document.getElementById('draftSection').hidden = true;
+});
+
+// ---- Compare ----
+function normKey(name) {
+  return name
+    .replace(/\s+/g, '')
+    .replace(/[0-9.]+\s*(g|kg|ml|mL|L|l|ｇ|本|個|袋|枚|パック|入)?/gi, '')
+    .replace(/[()（）]/g, '')
+    .toLowerCase();
+}
+function unitPrice(e) {
+  return e.amount ? (e.price / e.amount) * 100 : e.price;
+}
+
+function renderCompare() {
+  const q = document.getElementById('filter').value.trim().toLowerCase();
+  const groups = {};
+  for (const r of db.receipts) {
+    for (const it of r.items) {
+      const key = normKey(it.name);
+      if (!key) continue;
+      (groups[key] ||= []).push({ ...it, store: r.store, date: r.date });
+    }
+  }
+  const keys = Object.keys(groups).filter(k => !q || k.includes(normKey(q)) || groups[k].some(e => e.name.toLowerCase().includes(q)));
+  const out = document.getElementById('compare');
+  if (!keys.length) { out.innerHTML = '<p class="muted">まだデータがありません。レシートを読み込んでください。</p>'; return; }
+
+  out.innerHTML = keys.sort().map(k => {
+    // 店舗ごとに最新の価格を採用
+    const byStore = {};
+    for (const e of groups[k]) {
+      const cur = byStore[e.store];
+      if (!cur || e.date >= cur.date) byStore[e.store] = e;
+    }
+    const rows = Object.values(byStore).sort((a, b) => unitPrice(a) - unitPrice(b));
+    const best = rows[0];
+    const usesUnit = rows.every(r => r.amount);
+    return `
+      <div class="group">
+        <h3>${esc(k)}</h3>
+        <table>
+          <thead><tr><th>店舗</th><th>価格</th><th>${usesUnit ? '100gあたり' : '比較値'}</th><th>日付</th></tr></thead>
+          <tbody>${rows.map(r => `
+            <tr class="${r === best ? 'best' : ''}">
+              <td>${esc(r.store)}</td>
+              <td>${r.price.toLocaleString()}円${r.amount ? `（${r.amount}）` : ''}</td>
+              <td>${r.amount ? unitPrice(r).toFixed(1) + '円' : '-'}</td>
+              <td>${esc(r.date)}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+        <p class="muted">${rows.length > 1 ? `最安: ${esc(best.store)}` : ''}</p>
+      </div>`;
+  }).join('');
+}
+document.getElementById('filter').addEventListener('input', renderCompare);
+
+// ---- Backup ----
+document.getElementById('exportBtn').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `receipts-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+});
+document.getElementById('importFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!Array.isArray(data.receipts)) throw new Error('形式が違います');
+    if (confirm('現在のデータを置き換えますか？（キャンセルで追加読み込み）')) {
+      db = data;
+    } else {
+      db.receipts.push(...data.receipts);
+    }
+    saveDb();
+    renderCompare();
+    alert('読み込みました。');
+  } catch (err) {
+    alert('読み込みに失敗しました: ' + err.message);
+  }
+});
+
+renderCompare();
+</script>
+</body>
+</html>
